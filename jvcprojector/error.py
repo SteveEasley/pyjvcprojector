@@ -5,6 +5,10 @@ class JvcProjectorError(Exception):
     """Projector error."""
 
 
+class JvcProjectorConnectionError(JvcProjectorError):
+    """Projector connection error, such as an unreachable host or network."""
+
+
 class JvcProjectorTimeoutError(JvcProjectorError):
     """Projector timeout error."""
 

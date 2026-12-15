@@ -1,7 +1,9 @@
 """Tests for device module."""
 
 import asyncio
+import errno
 from hashlib import sha256
+import socket
 from unittest.mock import AsyncMock, call
 
 import pytest
@@ -23,6 +25,7 @@ from jvcprojector.device import (
 )
 from jvcprojector.error import (
     JvcProjectorCommandError,
+    JvcProjectorConnectionError,
     JvcProjectorError,
     JvcProjectorReadWriteTimeoutError,
 )
@@ -108,6 +111,40 @@ async def test_connection_refused_retry(conn: AsyncMock):
     conn.write.assert_has_calls(
         [call(PJREQ), call(cc(HEAD_OP, f"{command.Power.code}1"))]
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(errno.ENETUNREACH, "Network is unreachable"),
+        OSError(errno.EHOSTUNREACH, "No route to host"),
+        socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+        ConnectionResetError,
+    ],
+)
+async def test_connect_os_error(conn: AsyncMock, error: OSError | type[OSError]):
+    """Test a failed connect raises a connection error without retrying."""
+    conn.connect.side_effect = error
+    dev = Device(IP, PORT, TIMEOUT, None)
+    cmd = command.Power(CS20191)
+    with pytest.raises(JvcProjectorConnectionError):
+        await dev.send(cmd)
+    conn.connect.assert_called_once()
+    conn.disconnect.assert_called_once()
+    assert not cmd.ack
+
+
+@pytest.mark.asyncio
+async def test_send_os_error(conn: AsyncMock):
+    """Test a connection dropped mid-command raises a connection error."""
+    conn.write.side_effect = [None, BrokenPipeError]
+    dev = Device(IP, PORT, TIMEOUT, None)
+    cmd = command.Power(CS20191)
+    with pytest.raises(JvcProjectorConnectionError):
+        await dev.send(cmd)
+    conn.disconnect.assert_called_once()
+    assert not cmd.ack
 
 
 @pytest.mark.asyncio

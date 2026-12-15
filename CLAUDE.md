@@ -51,7 +51,7 @@ pyjvcprojector is an async Python client for controlling JVC projectors over the
 
 1. **`connection.py`**: Transport layer. A thin wrapper over an asyncio stream with per-read timeouts.
 
-2. **`device.py`**: Protocol layer. `Device` performs the PJ_OK/PJREQ/PJACK handshake (with optional password auth), frames operation and reference commands, and validates acks. Sends are serialized and throttled, a connection is opened per burst of commands and closed `KEEPALIVE_TTL` after the last one, and any error other than `JvcProjectorCommandError` drops the connection immediately.
+2. **`device.py`**: Protocol layer. `Device` performs the PJ_OK/PJREQ/PJACK handshake (with optional password auth), frames operation and reference commands, and validates acks. Sends are serialized and throttled, a connection is opened per burst of commands and closed `KEEPALIVE_TTL` after the last one, and any error other than `JvcProjectorCommandError` drops the connection immediately. Transport failures (`OSError`, such as an unreachable host) are raised as `JvcProjectorConnectionError`.
 
 3. **`command/`**: Command definitions.
    - `base.py` defines `Command` (subclasses self-register by name and code), the `Parameter` types that convert between human-readable and native values, and `Spec`/`Model`, which map projector models to protocol specifications. Unknown models fall back to `LIMP_MODE`.

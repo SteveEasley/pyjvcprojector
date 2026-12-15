@@ -13,6 +13,7 @@ from .connection import Connection
 from .error import (
     JvcProjectorAuthError,
     JvcProjectorCommandError,
+    JvcProjectorConnectionError,
     JvcProjectorError,
     JvcProjectorReadWriteTimeoutError,
     JvcProjectorTimeoutError,
@@ -81,6 +82,11 @@ class Device:
             except JvcProjectorCommandError:
                 self._keepalive = asyncio.create_task(self.disconnect(KEEPALIVE_TTL))
                 raise
+            except OSError as err:
+                await self.disconnect()
+                raise JvcProjectorConnectionError(
+                    f"Connection to {self._conn.ip} failed: {err}"
+                ) from err
             except BaseException:
                 await self.disconnect()
                 raise
@@ -112,8 +118,6 @@ class Device:
                     _LOGGER.debug("Retrying refused connection")
                 await asyncio.sleep(0.25 * (retries + 1))
                 continue
-            except ConnectionError as e:
-                raise JvcProjectorError from e
 
             try:
                 data = await self._conn.read(len(PJOK))
