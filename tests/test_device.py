@@ -28,6 +28,7 @@ from jvcprojector.error import (
     JvcProjectorConnectionError,
     JvcProjectorError,
     JvcProjectorReadWriteTimeoutError,
+    JvcProjectorTimeoutError,
 )
 
 from . import IP, PORT, TIMEOUT, cc
@@ -133,6 +134,46 @@ async def test_connect_os_error(conn: AsyncMock, error: OSError | type[OSError])
     conn.connect.assert_called_once()
     conn.disconnect.assert_called_once()
     assert not cmd.ack
+
+
+@pytest.mark.asyncio
+async def test_connect_timeout_retry(conn: AsyncMock):
+    """Test a connect timeout is retried rather than raised as a connection error."""
+    conn.connect.side_effect = [TimeoutError, None]
+    dev = Device(IP, PORT, TIMEOUT, None)
+    cmd = command.Power(CS20191)
+    cmd.op_value = command.Power.ON
+    await dev.send(cmd)
+    await dev.disconnect()
+    assert cmd.ack
+    assert conn.connect.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reads",
+    [[TimeoutError], [PJOK, TimeoutError]],
+    ids=["init", "ack"],
+)
+async def test_handshake_timeout(conn: AsyncMock, reads: list):
+    """Test a handshake timeout raises a timeout error, not a connection error."""
+    conn.read.side_effect = reads
+    dev = Device(IP, PORT, TIMEOUT, None)
+    cmd = command.Power(CS20191)
+    with pytest.raises(JvcProjectorTimeoutError):
+        await dev.send(cmd)
+    conn.disconnect.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_handshake_closed(conn: AsyncMock):
+    """Test the projector closing the connection raises a connection error."""
+    conn.read.side_effect = ConnectionError("Connection closed by projector")
+    dev = Device(IP, PORT, TIMEOUT, None)
+    cmd = command.Power(CS20191)
+    with pytest.raises(JvcProjectorConnectionError):
+        await dev.send(cmd)
+    conn.disconnect.assert_called_once()
 
 
 @pytest.mark.asyncio

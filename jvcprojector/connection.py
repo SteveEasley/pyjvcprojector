@@ -39,7 +39,10 @@ class Connection:
     async def read(self, n: int) -> bytes:
         """Read n bytes from the projector."""
         assert self._reader
-        return await asyncio.wait_for(self._reader.read(n), timeout=self._timeout)
+        data = await asyncio.wait_for(self._reader.read(n), timeout=self._timeout)
+        if not data:
+            raise ConnectionError("Connection closed by projector")
+        return data
 
     async def readline(
         self,
@@ -47,9 +50,14 @@ class Connection:
     ) -> bytes:
         """Read all bytes up to a newline from the projector."""
         assert self._reader
-        return await asyncio.wait_for(
+        data = await asyncio.wait_for(
             self._reader.readline(), timeout=timeout or self._timeout
         )
+        # readline() returns a partial line, or nothing, once the projector
+        # closes the connection.
+        if not data.endswith(b"\n"):
+            raise ConnectionError("Connection closed by projector")
+        return data
 
     async def write(self, data: bytes) -> None:
         """Write data to the projector."""
