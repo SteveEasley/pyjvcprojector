@@ -1,10 +1,11 @@
 """Tests for device module."""
 
 import asyncio
+from collections.abc import Callable
 import errno
 from hashlib import sha256
 import socket
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -329,3 +330,145 @@ async def test_send_command_error_keeps_connection(conn: AsyncMock):
         await dev.send(cmd)
     # Immediate disconnect is reserved for connection-level failures.
     conn.disconnect.assert_not_called()
+
+
+@pytest.fixture(name="clock")
+def fixture_clock(conn: AsyncMock):
+    """Fake the device clock and record sleeps; each command takes 0.3 s on the wire."""
+    now = [1000.0]
+
+    def write(data: bytes) -> None:
+        if data.startswith((HEAD_OP, HEAD_REF)):
+            now[0] += 0.3
+
+    conn.write.side_effect = write
+
+    with (
+        patch("jvcprojector.device.time", side_effect=lambda: now[0]),
+        patch("jvcprojector.device.asyncio", wraps=asyncio) as aio,
+    ):
+        aio.sleep = AsyncMock()
+        yield now, aio.sleep
+
+
+def _ref() -> command.Power:
+    return command.Power(CS20191)
+
+
+def _op() -> command.Power:
+    cmd = command.Power(CS20191)
+    cmd.op_value = command.Power.ON
+    return cmd
+
+
+def _replies(*is_op: bool) -> list[bytes]:
+    replies: list[bytes] = []
+    for op in is_op:
+        replies.append(cc(HEAD_ACK, command.Power.code))
+        if not op:
+            replies.append(cc(HEAD_RES, command.Power.code + "1"))
+    return replies
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("first_is_op", "expected"), [(True, 0.5), (False, 0.1)])
+async def test_throttle_counts_from_completion(
+    conn: AsyncMock,
+    clock: tuple[list[float], AsyncMock],
+    first_is_op: bool,
+    expected: float,
+):
+    """The next command waits after the previous one finished, not started."""
+    _, sleep = clock
+    conn.readline.side_effect = _replies(first_is_op, False)
+    dev = Device(IP, PORT, TIMEOUT, None)
+    await dev.send(_op() if first_is_op else command.Power(CS20191))
+    sleep.reset_mock()
+
+    await dev.send(command.Power(CS20191))
+
+    assert sleep.call_args_list[0] == call(pytest.approx(expected))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_is_op", [True, False])
+async def test_throttle_expired_does_not_wait(
+    conn: AsyncMock, clock: tuple[list[float], AsyncMock], first_is_op: bool
+):
+    """A command sent after the throttle window passed is not delayed."""
+    now, sleep = clock
+    conn.readline.side_effect = _replies(first_is_op, False)
+    dev = Device(IP, PORT, TIMEOUT, None)
+    await dev.send(_op() if first_is_op else command.Power(CS20191))
+    now[0] += 10
+    sleep.reset_mock()
+
+    await dev.send(command.Power(CS20191))
+
+    sleep.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_first_send_does_not_wait(
+    conn: AsyncMock, clock: tuple[list[float], AsyncMock]
+):
+    """The first command on a new device is not throttled."""
+    _, sleep = clock
+    conn.readline.side_effect = _replies(False)
+    dev = Device(IP, PORT, TIMEOUT, None)
+
+    await dev.send(command.Power(CS20191))
+
+    sleep.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first", "replies", "error", "sleeps"),
+    [
+        pytest.param(
+            _op,
+            [TimeoutError],
+            JvcProjectorReadWriteTimeoutError,
+            [0.45],
+            id="timeout",
+        ),
+        pytest.param(
+            _ref,
+            [cc(HEAD_ACK, command.Power.code), cc(HEAD_RES, command.Power.code + " ")],
+            JvcProjectorCommandError,
+            [],
+            id="command",
+        ),
+        pytest.param(
+            _op,
+            [ConnectionResetError],
+            JvcProjectorConnectionError,
+            [0.45],
+            id="os",
+        ),
+    ],
+)
+async def test_throttle_not_set_by_failed_command(
+    conn: AsyncMock,
+    clock: tuple[list[float], AsyncMock],
+    first: Callable[[], command.Power],
+    replies: list,
+    error: type[JvcProjectorError],
+    sleeps: list[float],
+):
+    """A failed command does not delay the next one.
+
+    The only sleep left is the connect throttle on reconnecting after the failure.
+    """
+    _, sleep = clock
+    conn.read.side_effect = [PJOK, PJACK, PJOK, PJACK]
+    conn.readline.side_effect = [*replies, *_replies(False)]
+    dev = Device(IP, PORT, TIMEOUT, None)
+    with pytest.raises(error):
+        await dev.send(first())
+    sleep.reset_mock()
+
+    await dev.send(command.Power(CS20191))
+
+    assert [c.args[0] for c in sleep.call_args_list] == pytest.approx(sleeps)

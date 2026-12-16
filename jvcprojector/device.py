@@ -94,7 +94,7 @@ class Device:
             self._keepalive = asyncio.create_task(self.disconnect(KEEPALIVE_TTL))
 
             # Throttle next command. Give ops more time to take effect.
-            self._next_send = time() + 0.1 if cmd.is_ref else 1.0
+            self._next_send = time() + (0.1 if cmd.is_ref else 0.5)
 
     async def _connect(self) -> None:
         """Connect to device."""
