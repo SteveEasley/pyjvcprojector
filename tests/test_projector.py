@@ -84,9 +84,9 @@ async def test_set(dev: AsyncMock):
     await p.connect()
 
     # succeeds
-    await p.set(command.Power, command.Power.ON)
-    await p.set("Power", command.Power.ON)
-    await p.set("PW", command.Power.ON)
+    await p.set(command.Input, command.Input.HDMI1)
+    await p.set("Input", command.Input.HDMI1)
+    await p.set("IP", command.Input.HDMI1)
 
     # fails
     with pytest.raises(JvcProjectorError):
@@ -95,6 +95,66 @@ async def test_set(dev: AsyncMock):
         await p.set("BAD", "")
     with pytest.raises(JvcProjectorError):
         await p.set(command.EShift, command.EShift.ON)
+
+
+@pytest.mark.asyncio
+async def test_set_other_command_sends_no_reference(dev: AsyncMock):
+    """Test set on a non-power command sends only the operation."""
+    p = JvcProjector(IP, port=PORT)
+    await p.connect()
+    dev.send.reset_mock()
+
+    await p.set(command.Input, command.Input.HDMI1)
+
+    assert [(c.args[0].code, c.args[0].is_op) for c in dev.send.call_args_list] == [
+        (command.Input.code, True)
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dev", "value", "op_sent"),
+    [
+        pytest.param({command.Power: "0"}, command.Power.ON, True, id="standby-on"),
+        pytest.param({command.Power: "0"}, command.Power.OFF, False, id="standby-off"),
+        pytest.param({command.Power: "1"}, command.Power.ON, False, id="on-on"),
+        pytest.param({command.Power: "1"}, command.Power.OFF, True, id="on-off"),
+        pytest.param({command.Power: "2"}, command.Power.ON, True, id="cooling-on"),
+        pytest.param({command.Power: "2"}, command.Power.OFF, False, id="cooling-off"),
+        pytest.param({command.Power: "3"}, command.Power.ON, False, id="warming-on"),
+        pytest.param({command.Power: "3"}, command.Power.OFF, True, id="warming-off"),
+        pytest.param({command.Power: "4"}, command.Power.ON, True, id="error-on"),
+        pytest.param({command.Power: "4"}, command.Power.OFF, True, id="error-off"),
+    ],
+    indirect=["dev"],
+)
+async def test_set_power(dev: AsyncMock, value: str, op_sent: bool):
+    """Test set power skips the operation when already at or heading to the target."""
+    p = JvcProjector(IP, port=PORT)
+    await p.connect()
+    dev.send.reset_mock()
+
+    await p.set(command.Power, value)
+
+    expected = [(command.Power.code, False)]
+    if op_sent:
+        expected.append((command.Power.code, True))
+    assert [(c.args[0].code, c.args[0].is_op) for c in dev.send.call_args_list] == (
+        expected
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_power_invalid_sends_nothing(dev: AsyncMock):
+    """Test set power with an invalid value fails before any projector traffic."""
+    p = JvcProjector(IP, port=PORT)
+    await p.connect()
+    dev.send.reset_mock()
+
+    with pytest.raises(JvcProjectorError):
+        await p.set(command.Power, "bad")
+
+    dev.send.assert_not_called()
 
 
 @pytest.mark.asyncio

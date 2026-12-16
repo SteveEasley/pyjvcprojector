@@ -21,6 +21,11 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_PORT: Final = 20554
 DEFAULT_TIMEOUT: Final = 2.0
 
+POWER_REDUNDANT_STATES: Final = {
+    command.Power.ON: (command.Power.ON, command.Power.WARMING),
+    command.Power.OFF: (command.Power.STANDBY, command.Power.COOLING),
+}
+
 
 class JvcProjector:
     """Class for interacting with a JVC Projector."""
@@ -153,6 +158,14 @@ class JvcProjector:
                     f"Invalid attempt to write to non-operation command {cmd.name} ({cmd.code})"
                 )
             cmd.op_value = str(value)
+
+            # The projector sends no ACK for a power operation whose target it
+            # is already at or heading to, so the operation would time out.
+            if cls is command.Power:
+                state = await self.get(command.Power)
+                if state in POWER_REDUNDANT_STATES[str(value)]:
+                    _LOGGER.debug("Power already %s, skipping %s", state, value)
+                    return None
 
         await self._device.send(cmd)
 

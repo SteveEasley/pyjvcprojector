@@ -240,11 +240,12 @@ class Power(Command):
     STANDBY = "standby"
     COOLING = "cooling"
     WARMING = "warming"
+    ERROR = "error"
 
     # Parameter mapping between JVC codes and human-readable values
     parameter = MapParameter(
         size=1,
-        read={"0": STANDBY, "1": ON, "2": COOLING, "3": WARMING},
+        read={"0": STANDBY, "1": ON, "2": COOLING, "3": WARMING, "4": ERROR},
         write={"0": OFF, "1": ON},
     )
 ```
